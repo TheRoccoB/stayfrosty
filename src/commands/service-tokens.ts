@@ -102,5 +102,5 @@ export async function accessCheck(ctx: Context, box: string, edge: Edge): Promis
     edge.tokenPolicy === undefined ? undefined : cloudflare.getAccessPolicy(config.accountId, edge.tokenPolicy.id),
   ]);
   const tokens: ServiceTokenAccess | undefined = await serviceTokenAccess(ctx, box, app?.id, tokenPolicy);
-  return checkAccess(box, app, edge.policy, sshHostname(ctx, box), config.accessEmails, tokenPolicy, tokens);
+  return checkAccess(box, app, edge.policy, sshHostname(ctx, box), config.accessEmails, tokenPolicy, tokens, config.sshSessionDuration);
 }

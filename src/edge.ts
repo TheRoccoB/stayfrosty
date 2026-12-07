@@ -1,4 +1,4 @@
-import { BYPASS_POLICY_NAME, DNS_COMMENT_PREFIX, NAME_PREFIX, isOurBypassPolicy, isOurEmailPolicy, isOurTokenPolicy, serviceTokenIds, tokenPolicyName, type CfAccessApp, type CfAccessPolicy, type CfDnsRecord, type CfIngressRule, type CfNotificationPolicy, type CfTunnel, type IngressSpec } from "./cloudflare.ts";
+import { BYPASS_POLICY_NAME, DNS_COMMENT_PREFIX, NAME_PREFIX, appFieldsFrostyWouldReset, isOurBypassPolicy, isOurEmailPolicy, isOurTokenPolicy, serviceTokenIds, tokenPolicyName, type CfAccessApp, type CfAccessPolicy, type CfDnsRecord, type CfIngressRule, type CfNotificationPolicy, type CfTunnel, type IngressSpec } from "./cloudflare.ts";
 import { accessUri, boxIngress, bypassUris, frostyProtected, ingressKey, inZones, isRouteAppOf, isRouteEmailPolicyOf, isRouteTokenPolicyOf, protectedUris, publicAppName, routeAppName, routeEmailPolicyName, routeTokenPolicyName, sameIngressRules, type IngressRule, type Route } from "./routes.ts";
 import { missingServiceTokenHint, SERVICE_TOKEN_ELSEWHERE_FIX, tokenExpiry } from "./checks/edge.ts";
 import { planRouteTokens, type RouteTokenPlan } from "./servicetokens.ts";
@@ -267,6 +267,18 @@ export async function syncRoutes(ctx: Context, box: string, tunnel: CfTunnel, ru
       throw new FrostyError(`A route's email policy belongs on that route's own Access app only, but: ${misplaced.join("; ")}.`, "Take the policy off those apps in the Cloudflare dashboard (Zero Trust, Access, Applications), then run the command again.");
     }
   }
+  // The box's SSH app is held to sshSessionDuration, when config sets it. Checked before any write, like
+  // the rest; written first, through the same whitelisted update the service token flows use.
+  const session = await planSshSession(ctx, box, apps, policies);
+  if (session?.problem !== undefined) {
+    throw new FrostyError(`frosty won't change the session of Access application ${session.app.name}: ${session.problem}.`, session.fix);
+  }
+  if (session !== undefined) {
+    run.say("Updating", "update", `Access application ${session.app.name}: session ${session.from} → ${session.to}.`);
+    if (!run.dry) {
+      await cloudflare.putSshAppPolicies(config.accountId, box, session.app.id, session.policyIds, config.accessSessionDuration, session.to);
+    }
+  }
   for (const route of routes) {
     const have = routeApps(apps, box, route);
     for (const c of await checkExternalAccess(ctx, route, have)) {
@@ -339,6 +351,55 @@ export async function syncRoutes(ctx: Context, box: string, tunnel: CfTunnel, ru
     }
   }
   return run.changes;
+}
+
+// A pending change of the session duration of the box's SSH Access app.
+export interface SshSessionPlan {
+  // The app, read in full.
+  app: CfAccessApp;
+  from: string;
+  to: string;
+  // The app's own policies, in order: the PUT sends them back unchanged.
+  policyIds: string[];
+  // Why sync would refuse to write it, and what to do.
+  problem?: string;
+  fix?: string;
+}
+
+// What config.sshSessionDuration asks of the box's existing SSH app: undefined when the key isn't set
+// (frosty then never changes an existing app's session), the box has no SSH app (verify reports that),
+// or the live session already matches. Shared by route plan and sync, so they agree. It names every
+// reason putSshAppPolicies would refuse, so a plan that looks fine never ends in a refused sync.
+export async function planSshSession(ctx: Context, box: string, apps: CfAccessApp[], policies: CfAccessPolicy[]): Promise<SshSessionPlan | undefined> {
+  const { cloudflare, config } = ctx;
+  const to = config.sshSessionDuration;
+  const listed = apps.find((a) => a.name === edgeName(box));
+  if (to === undefined || listed === undefined) {
+    return undefined;
+  }
+  const app = await cloudflare.getAccessApp(config.accountId, listed.id);
+  if (app.session_duration === to) {
+    return undefined;
+  }
+  const policyIds = (app.policies ?? []).map((p) => p.id);
+  const plan: SshSessionPlan = { app, from: app.session_duration ?? "not set", to, policyIds };
+  const dashboard = "Fix it in the Cloudflare dashboard (Zero Trust, Access, Applications), then run the command again. frosty only writes its own app shape.";
+  if (app.type !== "self_hosted" || app.domain !== sshHostname(ctx, box)) {
+    return { ...plan, problem: `it is a ${app.type} app for ${app.domain ?? "nothing"}, not the self-hosted app for ${sshHostname(ctx, box)}`, fix: dashboard };
+  }
+  const reset = appFieldsFrostyWouldReset(app as unknown as Record<string, unknown>);
+  if (reset.length > 0) {
+    return { ...plan, problem: `it has ${reset.join(", ")} set, and frosty's update would reset them`, fix: `Clear those settings in the Cloudflare dashboard (Zero Trust, Access, Applications) if you don't need them, then run the command again. frosty only writes its own app shape.` };
+  }
+  // Exactly the box's email policy, then optionally its service token policy: the only policies frosty puts back.
+  const emailPolicy = policies.find((p) => p.name === edgeName(box));
+  const tokenListed = policies.find((p) => p.name === tokenPolicyName(box));
+  const emailOk = emailPolicy !== undefined && isOurEmailPolicy(emailPolicy) && policyIds[0] === emailPolicy.id;
+  const tokenOk = policyIds.length === 1 || (policyIds.length === 2 && tokenListed !== undefined && policyIds[1] === tokenListed.id && isOurTokenPolicy(await cloudflare.getAccessPolicy(config.accountId, tokenListed.id), box));
+  if (!emailOk || !tokenOk) {
+    return { ...plan, problem: `its policies (${(app.policies ?? []).map((p) => p.name ?? p.id).join(", ") || "none"}) are not ${edgeName(box)}, then at most ${tokenPolicyName(box)}`, fix: `Run: frosty verify ${box}, and fix the box's own Access first.` };
+  }
+  return plan;
 }
 
 // Where the box's route email policies are attached outside their own route's app, as problems. The
@@ -557,7 +618,7 @@ export async function ensureAccess(ctx: Context, box: string, edge: Edge): Promi
       name: edgeName(box),
       type: "self_hosted",
       domain: sshHostname(ctx, box),
-      session_duration: config.accessSessionDuration,
+      session_duration: config.sshSessionDuration ?? config.accessSessionDuration,
       app_launcher_visible: false,
       policies: [{ id: policy.id, precedence: 1 }],
     });

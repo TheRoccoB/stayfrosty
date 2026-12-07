@@ -206,6 +206,9 @@ export async function runInit(deps: InitDeps): Promise<number> {
   if (previous?.rebootTimes !== undefined) {
     config.rebootTimes = previous.rebootTimes;
   }
+  if (previous?.sshSessionDuration !== undefined) {
+    config.sshSessionDuration = previous.sshSessionDuration;
+  }
   if (previous?.hetznerChangeLog !== undefined) {
     config.hetznerChangeLog = previous.hetznerChangeLog;
   }

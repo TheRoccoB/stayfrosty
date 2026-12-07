@@ -1,6 +1,6 @@
 import { assertBoxName, buildContext, type Deps } from "../context.ts";
 import { FrostyError } from "../errors.ts";
-import { boxRoutes, checkExternalAccess, describeIncludes, findEdge, routeApps, routeAuds, syncRoutes, syncRun } from "../edge.ts";
+import { boxRoutes, checkExternalAccess, describeIncludes, findEdge, planSshSession, routeApps, routeAuds, syncRoutes, syncRun } from "../edge.ts";
 import { tokenExpiry } from "../checks/edge.ts";
 import { bypassUris, exactPaths, frostyProtected, isRouteEmailPolicyOf, isRouteTokenPolicyOf, protectedUris, publicAppName, routeAppName, routeEmailPolicyName, routeServiceTokens, routeTokenPolicyName } from "../routes.ts";
 import { planRouteTokens } from "../servicetokens.ts";
@@ -53,9 +53,18 @@ export async function runRoute(deps: Deps, opts: RouteOptions): Promise<number> 
   for (const p of policies.filter((x) => isRouteEmailPolicyOf(box, x.name) && !wantedEmailPolicies.has(x.name))) {
     io.out(`Access policy ${p.name}: no route lists its own emails for it${opts.action === "sync" ? "" : "; sync puts the box's emails back on its app, then deletes it"}.`);
   }
+  // The box's SSH app against sshSessionDuration: the same check sync makes before any write.
+  const session = await planSshSession(ctx, box, apps, policies);
+  if (session !== undefined) {
+    io.out(`Access application ${session.app.name}: session ${session.from} → ${session.to}${session.problem === undefined ? "; sync sets it." : `  [problem: ${session.problem}]`}`);
+  }
+  const sessionRefused = session?.problem !== undefined;
+  if (sessionRefused) {
+    io.out(`sync would refuse: frosty won't change that app's session. ${session.fix ?? ""}`);
+  }
   if (routes.length === 0) {
     io.out(`${box} has no routes in config.${opts.action === "sync" ? " Its tunnel carries SSH only." : ""}`);
-    return 0;
+    return sessionRefused ? 1 : 0;
   }
   let problems = 0;
   let tokenProblems = 0;
@@ -106,7 +115,7 @@ export async function runRoute(deps: Deps, opts: RouteOptions): Promise<number> 
   if (problems > 0) {
     io.out(`${problems} externalAccess problem(s) above: sync would refuse. frosty doesn't change those apps; fix them in the Cloudflare dashboard, or take the paths out of externalAccess.`);
   }
-  if (problems > 0 || tokenProblems > 0) {
+  if (problems > 0 || tokenProblems > 0 || sessionRefused) {
     return 1;
   }
   io.out(`Then check it: frosty verify ${box}`);

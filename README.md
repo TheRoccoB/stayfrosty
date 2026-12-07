@@ -220,6 +220,20 @@ An automated client on another machine, for example a backup puller, can't do th
 - Reading tokens needs two more Cloudflare permissions: Account, Access: Service Tokens Read, and Account, Access: Organizations, Identity Providers, and Groups Read. Without the first, Cloudflare returns an empty list, not an error, so frosty says the token wasn't found. Without the second, frosty can't check groups and stops. Boxes without `serviceTokens` read neither, so the permissions are only needed if you use them.
 - A service token gets past Access only. The client still needs an SSH key the box accepts, such as a restricted user's from `ssh-users`.
 
+## SSH login session length
+
+`accessSessionDuration` is how long a login to a route's Access app lasts. A box's SSH Access app (`ssh-<box>.<domain>`) uses it too when the app is created, unless `sshSessionDuration` (optional, minutes or hours: `30m`, `24h`, `168h` for 7 days) is set:
+
+```json
+"sshSessionDuration": "168h"
+```
+
+- With the key set, new SSH apps are created with it, and existing ones are held to it: `frosty route plan <box>` shows a difference (`Access application stayfrosty-<box>: session 24h → 168h`), `frosty route sync <box>` applies it (`--dry-run` prints it and writes nothing), and `frosty verify <box>` fails its Access check until it matches. This works for a box with no routes too.
+- Without the key, frosty never changes an existing SSH app's session, whatever `accessSessionDuration` says.
+- The key applies to every machine that runs frosty with it: a config that sets `"sshSessionDuration": "24h"` puts the SSH apps back to 24h on the next `route sync`.
+- Route apps never take it. `frosty service-tokens sync` doesn't change the session either: it keeps what the app has.
+- sync refuses, before any write, an SSH app with settings frosty's update would reset (a login method list, say) or with policies other than the box's own.
+
 ## Reboot times
 
 `rebootTime` is the default. `rebootTimes` (an object of box name to `HH:MM`, box local time, UTC on Hetzner) gives boxes their own, so boxes that depend on each other never reboot at once. adopt and new write the box's time, and `verify` checks it.
