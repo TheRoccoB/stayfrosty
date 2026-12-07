@@ -276,7 +276,7 @@ export async function syncRoutes(ctx: Context, box: string, tunnel: CfTunnel, ru
   if (session !== undefined) {
     run.say("Updating", "update", `Access application ${session.app.name}: session ${session.from} → ${session.to}.`);
     if (!run.dry) {
-      await cloudflare.putSshAppPolicies(config.accountId, box, session.app.id, session.policyIds, config.accessSessionDuration, session.to);
+      await cloudflare.putSshAppPolicies(config.accountId, box, session.app.id, session.policyIds, session.to, session.to);
     }
   }
   for (const route of routes) {

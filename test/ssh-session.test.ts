@@ -243,6 +243,30 @@ describe("frosty route plan and sync with sshSessionDuration", () => {
       expect(sshApp()["session_duration"]).toBe("168h");
     });
 
+    it("a missing or malformed live session falls back to sshSessionDuration, and to accessSessionDuration only without the key", async () => {
+      for (const [live, extra, want] of [
+        ["168h0m0s", { sshSessionDuration: "168h" }, "168h"],
+        [undefined, { sshSessionDuration: "168h" }, "168h"],
+        ["168h0m0s", {}, "24h"],
+        // A valid live value is kept, key or no key.
+        ["12h", { sshSessionDuration: "168h" }, "12h"],
+        ["12h", {}, "12h"],
+      ] as [string | undefined, Partial<Config>, string][]) {
+        await config({ accessSessionDuration: "24h", serviceTokens: { app1: ["backup-puller-app1"] }, ...extra });
+        fcf.policies = fcf.policies.filter((p) => p["id"] === "pol-email");
+        sshApp()["policies"] = [{ id: "pol-email", precedence: 1 }];
+        if (live === undefined) {
+          delete sshApp()["session_duration"];
+        } else {
+          sshApp()["session_duration"] = live;
+        }
+        const from = http.writes().length;
+        await runServiceTokens(deps(new ScriptedIo()), { action: "sync", box: "app1" });
+        const put = http.writes().slice(from).find((w) => w.method === "PUT");
+        expect((put?.body as Record<string, unknown>)["session_duration"], `${String(live)} ${JSON.stringify(extra)}`).toBe(want);
+      }
+    });
+
     it("with sshSessionDuration, still doesn't change the session as a side effect; its Access check says so", async () => {
       await config({ sshSessionDuration: "168h", serviceTokens: { app1: ["backup-puller-app1"] } });
       const io = new ScriptedIo();
