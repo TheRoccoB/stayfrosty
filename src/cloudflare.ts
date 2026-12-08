@@ -654,7 +654,10 @@ export class Cloudflare {
   // Sets the policies of a box's SSH app: first its email policy, then optionally its service token
   // policy, each re-read and checked. The live app is re-read too and must be the box's own
   // self-hosted app for ssh-<box>.<domain>. The body is the same whitelist createAccessApp takes.
-  async putSshAppPolicies(accountId: string, box: string, appId: string, policyIds: string[], sessionDuration: string): Promise<CfAccessApp> {
+  // The live session duration is kept (sessionDuration only stands in when the live one is missing or
+  // malformed), unless setSessionDuration is given: then that is written. Only frosty route sync gives
+  // it, from config.sshSessionDuration; the service token flows never do.
+  async putSshAppPolicies(accountId: string, box: string, appId: string, policyIds: string[], sessionDuration: string, setSessionDuration?: string): Promise<CfAccessApp> {
     const name = `${NAME_PREFIX}${box}`;
     const refuse = (why: string): never => {
       throw new FrostyError(`frosty refused to set the policies of Access application ${name}: ${why}.`, "This is a bug in frosty. Please report it.");
@@ -686,7 +689,7 @@ export class Cloudflare {
         refuse(`policy ${policy.name} is not the box's service token policy ${tokenPolicyName(box)}`);
       }
     }
-    const duration = live.session_duration !== undefined && /^\d+(m|h)$/.test(live.session_duration) ? live.session_duration : sessionDuration;
+    const duration = setSessionDuration !== undefined ? setSessionDuration : live.session_duration !== undefined && /^\d+(m|h)$/.test(live.session_duration) ? live.session_duration : sessionDuration;
     if (!/^\d+(m|h)$/.test(duration)) {
       refuse("no valid session duration");
     }

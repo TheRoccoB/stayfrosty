@@ -126,6 +126,8 @@ export function checkAccess(
   emails: string[],
   tokenPolicy?: CfAccessPolicy,
   tokens?: ServiceTokenAccess,
+  // config.sshSessionDuration: when set, the app's session must match it.
+  sshSessionDuration?: string,
 ): CheckResult {
   const name = tokens === undefined ? "Access: only your emails, no bypass or everyone" : "Access: only your emails and this box's service tokens";
   if (app === undefined || policy === undefined) {
@@ -141,6 +143,9 @@ export function checkAccess(
   };
   if (app.domain !== hostname) {
     add(`the app covers ${app.domain ?? "nothing"}, not ${hostname}`, generic);
+  }
+  if (sshSessionDuration !== undefined && app.session_duration !== sshSessionDuration) {
+    add(`the app's session is ${app.session_duration ?? "not set"}, but sshSessionDuration is ${sshSessionDuration}`, `Run: frosty route sync ${box}`);
   }
   const appPolicies = app.policies ?? [];
   const ours = tokenPolicy !== undefined && isOurTokenPolicy(tokenPolicy, box);

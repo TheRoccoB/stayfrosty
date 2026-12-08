@@ -21,7 +21,11 @@ export interface Config {
   // Per-box reboot times (box local time, which is UTC on Hetzner's images), so boxes that depend on
   // each other never reboot together. Boxes not listed use rebootTime.
   rebootTimes?: Record<string, string>;
+  // How long a login to a route's Access app lasts, and to a box's SSH app when sshSessionDuration isn't set.
   accessSessionDuration: string;
+  // How long a login to a box's SSH Access app (ssh-<box>.<domain>) lasts. When set, frosty route
+  // plan/sync hold existing SSH apps to it. When absent, an existing SSH app's session is never changed.
+  sshSessionDuration?: string;
   passwordCommand?: string;
   // Optional JSON-lines logs of every API write (see changelog.ts). Absolute paths.
   hetznerChangeLog?: string;
@@ -165,6 +169,10 @@ export function validateConfig(value: unknown): string[] {
   const duration = requireString("accessSessionDuration");
   if (duration !== undefined && !isSessionDuration(duration)) {
     problems.push(`accessSessionDuration "${duration}" must look like 24h or 30m`);
+  }
+  const sshDuration = c["sshSessionDuration"];
+  if (sshDuration !== undefined && (typeof sshDuration !== "string" || !isSessionDuration(sshDuration))) {
+    problems.push(`sshSessionDuration "${String(sshDuration)}" must look like 24h or 30m (7 days is 168h)`);
   }
   const passwordCommand = c["passwordCommand"];
   if (passwordCommand !== undefined && typeof passwordCommand !== "string") {

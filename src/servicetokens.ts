@@ -236,7 +236,9 @@ export function tokenSteps(ctx: Context, box: string, state: TokenState): TokenS
     app: true,
     describe: `set the policies of Access application ${app.name} to ${names.join(", ")} (now ${currentNames})`,
     run: async () => {
-      await cloudflare.putSshAppPolicies(config.accountId, box, app.id, ids(), config.accessSessionDuration);
+      // The live session is kept. Only a missing or malformed one is replaced, by the SSH apps' own
+      // setting when config has one.
+      await cloudflare.putSshAppPolicies(config.accountId, box, app.id, ids(), config.sshSessionDuration ?? config.accessSessionDuration);
     },
   });
   if (tokens.length === 0) {
